@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tetris_agent.fitness import race_score
-from tetris_agent.pricing import DEFAULT_KWH_PRICE, energy_usd, is_jev, is_pi, spec
+from tetris_agent.pricing import DEFAULT_KWH_PRICE, energy_usd, is_hyperbolic, is_jev, is_pi, spec
 from tetris_agent.recorder import RunRecorder
 
 logger = logging.getLogger(__name__)
@@ -165,6 +165,17 @@ def build_policy(arm: Arm, genome_params: dict | None = None, exemplar_block: st
             exemplar_block=block,
             # Bounded pause: the deadline is the whole budget, kill at the mark.
             hard_deadline=arm.deadline_s is not None and not arm.live,
+            genome=genome,
+            fixed_effort=arm.fixed_effort,
+        )
+    elif is_hyperbolic(arm.model):
+        from tetris_agent.hyperbolic_policy import HyperbolicPolicy
+
+        policy = HyperbolicPolicy(
+            model=arm.model,
+            harness=arm.harness,
+            effort=arm.effort,
+            exemplar_block=block,
             genome=genome,
             fixed_effort=arm.fixed_effort,
         )
@@ -580,6 +591,16 @@ def main(argv=None) -> int:
 
         if not jev.is_configured():
             print(f"jev arms cannot run: {jev.API_KEY_VAR} is not set (keys: {jev.API_KEY_CONSOLE_URL})")
+            return 1
+
+    if not args.estimate and any(is_hyperbolic(m) for m in args.models):
+        from tetris_agent import hyperbolic_policy
+
+        if not hyperbolic_policy.is_configured():
+            print(
+                f"hyperbolic arms cannot run: {hyperbolic_policy.API_KEY_VAR} is not set "
+                f"(keys: {hyperbolic_policy.API_KEY_CONSOLE_URL})"
+            )
             return 1
 
     exemplar_block = ""
