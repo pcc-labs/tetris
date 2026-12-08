@@ -6,7 +6,7 @@
 <title>GRAMBOY · tetris-agent</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=IBM+Plex+Mono:wght@400;600&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="/static/style.css?v=13">
+<link rel="stylesheet" href="/static/style.css?v=18">
 </head>
 <body>
 <div class="bench">
@@ -161,11 +161,38 @@
     <section class="panel bench hidden" id="bench-panel" aria-label="Benchmark results">
       <div class="panel-head">LEADERBOARD <span class="dim" id="bench-stamp">model × harness × effort</span></div>
       <div id="bench-body" class="bench-body">loading…</div>
+
+      <div class="panel-head small">ALL RECORDED GAMES, BY ARM <span class="dim" id="rollup-stamp"></span></div>
+      <div class="compare-bar">
+        <select id="rollup-day" class="pick" title="the day the games were recorded (UTC)"></select>
+        <select id="rollup-seeds" class="pick" title="only games on these seeds">
+          <option value="">ALL SEEDS</option>
+          <option value="1,2,3">SEEDS 1-3 (reference screen)</option>
+          <option value="1">SEED 1</option>
+          <option value="2">SEED 2</option>
+          <option value="3">SEED 3</option>
+          <option value="0">SEED 0</option>
+        </select>
+        <input id="rollup-match" class="filter" type="search" placeholder="filter by arm, e.g. off" spellcheck="false">
+      </div>
+      <div id="rollup-body" class="bench-body">loading…</div>
     </section>
 
     <!-- ══════════ RACE GRID ══════════ -->
     <section class="panel race hidden" id="race-panel" aria-label="Race">
       <div class="panel-head">RACE <span class="dim">same seed · same pieces · same clock</span></div>
+      <div class="compare">
+        <div class="panel-head small">COMPARE RUNS <span class="dim" id="compare-note">pick up to 6 recorded runs and replay them side by side</span></div>
+        <div class="compare-bar">
+          <div id="compare-seeds" class="compare-seeds"></div>
+          <input id="compare-filter" class="filter" type="search" placeholder="filter by arm…" spellcheck="false">
+          <select id="race-pick" class="pick" title="load a recorded race, newest first"><option value="">RECORDED RACES…</option></select>
+          <button id="compare-go" class="t-btn t-replay" disabled>REPLAY SELECTED</button>
+          <button id="compare-clear" class="t-btn">CLEAR</button>
+        </div>
+        <ul id="compare-list" class="compare-list"></ul>
+      </div>
+
       <div id="race-grid" class="race-grid"></div>
 
       <div id="race-deck" class="race-deck hidden">
@@ -175,6 +202,7 @@
           <button id="race-play" class="t-btn">▶</button>
           <input id="race-scrub" type="range" min="0" max="0" value="0">
           <span id="race-pos" class="t-frame">0/0</span>
+          <button id="race-sync" class="t-btn t-sync" title="what one step of the timeline means: the same piece number in every lane, the same second since each game began, or the raw recorded frame">SYNC: FRAME</button>
           <button id="race-speed" class="t-btn t-speed">1×</button>
         </div>
       </div>
@@ -192,6 +220,6 @@
     <span>fitness → healer → race → genome</span>
   </footer>
 </div>
-<script src="/static/app.js?v=13"></script>
+<script src="/static/app.js?v=20"></script>
 </body>
 </html>

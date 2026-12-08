@@ -20,6 +20,18 @@ def make_run(runs_dir, run_id="20260803-120000-abc123", label="demo", frames=2):
     return run_id
 
 
+def test_listed_runs_carry_the_seed_from_their_session_event(tmp_path):
+    # The compare picker groups by seed, and the session start is the only
+    # place a run records it. A run without one is listed all the same.
+    seeded = make_run(tmp_path, run_id="20260803-120000-seeded")
+    start = {"event_type": "session", "turn": 0, "data": {"phase": "start", "timer_div": 3, "mode": "live"}}
+    (tmp_path / seeded / "events.jsonl").write_text(json.dumps(start) + "\n")
+    make_run(tmp_path, run_id="20260803-110000-plain")
+    runs = {r["run_id"]: r for r in TestClient(create_app(tmp_path)).get("/api/runs").json()}
+    assert runs[seeded]["seed"] == 3 and runs[seeded]["mode"] == "live"
+    assert "seed" not in runs["20260803-110000-plain"]
+
+
 def test_list_runs_newest_first(tmp_path):
     make_run(tmp_path, "20260803-100000-aaaaaa", label="old")
     make_run(tmp_path, "20260803-120000-bbbbbb", label="new")

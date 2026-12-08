@@ -348,6 +348,7 @@ body {
    fall back to a 2x2 rather than four cramped columns. */
 .race-grid[data-lanes="1"] { grid-template-columns: minmax(0, 1fr); }
 .race-grid[data-lanes="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.race-grid[data-lanes="5"], .race-grid[data-lanes="6"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 @media (max-width: 1100px) { .race-grid[data-lanes="3"] { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 720px) { .race-grid, .race-grid[data-lanes="3"] { grid-template-columns: minmax(0, 1fr); } }
 
@@ -387,7 +388,45 @@ body {
 .race-empty.hidden { display: none; }
 .race-empty code { color: var(--phos); font-family: var(--mono); font-size: 11px; }
 
-.race-deck { padding-top: 6px; }
+/* Pinned to the bottom of the window: with four or six boards on screen the
+   transport would otherwise sit a scroll away from the thing it drives. */
+.race-deck { padding: 6px 0 10px; position: sticky; bottom: 0; z-index: 2; background: #191c22; border-top: 1px solid #2c313c; }
 .race-deck.hidden { display: none; }
 .race-deck .transport { padding-top: 4px; }
 .t-replay { font-family: var(--pixel); font-size: 9px; letter-spacing: 1px; color: var(--amber); }
+
+/* ── compare picker: any recorded runs, replayed as lanes ── */
+.compare { padding: 2px 0 16px; }
+.compare-bar { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding-bottom: 10px; }
+.compare-seeds { display: flex; gap: 6px; }
+.seed-chip {
+  font-family: var(--pixel); font-size: 9px; padding: 7px 9px; cursor: pointer;
+  background: #101216; color: var(--dim); border: 1px solid #2c313c;
+}
+.seed-chip:hover { color: var(--ink); }
+.seed-chip.on { color: var(--amber); border-color: var(--amber); }
+.compare-bar .filter {
+  flex: 1; min-width: 140px; font-family: var(--mono); font-size: 11px; padding: 7px 9px;
+  background: #101216; color: var(--ink); border: 1px solid #2c313c;
+}
+.compare-bar .filter:focus { outline: none; border-color: var(--phos); }
+#compare-go:disabled { opacity: .4; cursor: default; }
+.t-sync { font-family: var(--pixel); font-size: 9px; letter-spacing: 1px; white-space: nowrap; }
+.compare-list { list-style: none; max-height: 215px; overflow-y: auto; font-size: 11px; }
+.compare-list li {
+  display: grid; grid-template-columns: 18px minmax(0, 1fr) 44px 62px 62px 52px 56px 44px 60px 96px; gap: 10px; align-items: center;
+  padding: 5px 4px; border-bottom: 1px dashed #262b34; color: #9aa3b2; cursor: pointer;
+}
+.compare-list li.head { color: var(--dim); font-size: 8px; letter-spacing: 1.5px; cursor: default; position: sticky; top: 0; background: var(--desk-1); }
+.compare-list li:not(.head):hover { color: var(--ink); }
+.compare-list li.excluded .arm { text-decoration: line-through; color: var(--dim); }
+.compare-list li.picked { color: var(--ink); background: #101216; outline: 1px solid #2c313c; }
+.compare-list li .arm { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.compare-list li .num { text-align: right; }
+.compare-list li .box { font-family: var(--pixel); font-size: 9px; color: var(--phos); }
+.compare-list li.empty { display: block; cursor: default; color: var(--dim); padding: 14px 4px; }
+.compare-list code { color: var(--phos); font-family: var(--mono); }
+.compare-bar .pick {
+  font-family: var(--mono); font-size: 11px; padding: 7px 9px; max-width: 300px;
+  background: #101216; color: var(--amber); border: 1px solid #2c313c;
+}
