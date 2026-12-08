@@ -86,6 +86,22 @@ MODELS: dict[str, ModelSpec] = {
     "pi/minimax-m2.7:cloud": ModelSpec("pi/minimax-m2.7:cloud", 0.30, 1.20, True, 0),
     "pi/qwen3.5:cloud": ModelSpec("pi/qwen3.5:cloud", 0.60, 3.60, True, 0),
     "pi/nemotron-3-ultra:cloud": ModelSpec("pi/nemotron-3-ultra:cloud", 0.10, 3.00, True, 0),
+    # Hyperbolic Inference (api.hyperbolic.ai/inference/v1), USD per million
+    # tokens from hyperbolic.ai/docs/inference/overview, dated 2026-10-21 there
+    # and read 2026-12-08. They take `reasoning_effort` (undocumented; see
+    # hyperbolic_policy.EFFORT_OFF for what each value was measured to do).
+    # Each model has its own cached-input rate (2 % to 20 % of input); the
+    # uniform 10 % below is an approximation for these rows.
+    "hyperbolic/glm-5.3-flash": ModelSpec("hyperbolic/glm-5.3-flash", 0.15, 0.5, True, 0),
+    "hyperbolic/glm-5.3": ModelSpec("hyperbolic/glm-5.3", 1.4, 4.4, True, 0),
+    "hyperbolic/kimi-k3": ModelSpec("hyperbolic/kimi-k3", 3.0, 15.0, True, 0),
+    "hyperbolic/minimax-m3": ModelSpec("hyperbolic/minimax-m3", 0.3, 1.2, True, 0),
+    "hyperbolic/deepseek-v4.1-flash": ModelSpec("hyperbolic/deepseek-v4.1-flash", 0.3, 1.2, True, 0),
+    "hyperbolic/deepseek-v4-flash-0731": ModelSpec("hyperbolic/deepseek-v4-flash-0731", 0.06, 0.18, True, 0),
+    "hyperbolic/nemotron-3-ultra-550b-a55b": ModelSpec("hyperbolic/nemotron-3-ultra-550b-a55b", 0.5, 2.2, True, 0),
+    "hyperbolic/step-5-preview": ModelSpec("hyperbolic/step-5-preview", 1.0, 2.7, True, 0),
+    "hyperbolic/mimo-v2.6-flash": ModelSpec("hyperbolic/mimo-v2.6-flash", 0.14, 0.28, True, 0),
+    "hyperbolic/hy4-preview": ModelSpec("hyperbolic/hy4-preview", 0.834, 2.501, True, 0),
     # TypeSafe's Jev (System One): typed judgments, no generation. $0.042 per
     # million input tokens and nothing for output (docs.typesafe.ai, read
     # 2026-09-17); no reasoning dial, so its arms are effort-free.
@@ -96,6 +112,15 @@ MODELS: dict[str, ModelSpec] = {
 def is_jev(model_id: str) -> bool:
     """A TypeSafe Jev model id — answered by jev_policy, never by an LLM harness."""
     return model_id.startswith("jev")
+
+
+# `hyperbolic/<model id>` arms call Hyperbolic's OpenAI-compatible endpoint
+# (hyperbolic_policy); the id after the prefix is Hyperbolic's own.
+HYPERBOLIC_PREFIX = "hyperbolic/"
+
+
+def is_hyperbolic(model_id: str) -> bool:
+    return model_id.startswith(HYPERBOLIC_PREFIX)
 
 
 def is_ollama_cloud(model_id: str) -> bool:
@@ -121,6 +146,13 @@ def spec(model_id: str) -> ModelSpec:
         raise KeyError(
             f"no rate on file for {model_id!r} — copy the 'Cost /1M tokens' figures from "
             f"https://ollama.com/library/{tag} into pricing.MODELS"
+        )
+    if is_hyperbolic(model_id):
+        # Billed per token, so the same rule as an Ollama cloud tag: no rate on
+        # file is a refusal, never a free run.
+        raise KeyError(
+            f"no rate on file for {model_id!r} — copy its per-million-token input and output "
+            "prices from https://hyperbolic.ai/docs/inference/overview into pricing.MODELS"
         )
     if model_id.startswith(TUNED_PREFIX):
         # A distilled E4B student (empirical-evidence's tetris_package_job) is

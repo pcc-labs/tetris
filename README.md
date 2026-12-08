@@ -128,6 +128,26 @@ at every level and are excluded from the effort matrices for that reason, not
 for lack of capability. The earlier glm-4.7-flash (local) and glm-5.1 / 5.2
 (cloud) do obey it.
 
+### Hyperbolic arms
+
+`hyperbolic/<model id>` arms call Hyperbolic Inference's OpenAI-compatible endpoint
+directly (`hyperbolic_policy.py`); the id after the prefix is Hyperbolic's own.
+
+```bash
+# HYPERBOLIC_API_KEY in .env (keys: https://app.hyperbolic.ai/settings/api-keys)
+uv run --env-file .env tetris-bench --models hyperbolic/glm-5.3-flash \
+    --harnesses features --efforts off --fixed-effort --seeds 0x01 0x02 0x03
+```
+
+Run them with `--efforts off`. Left at their default these models deliberate 15-35 s
+a move, longer than a piece takes to land; off, they answer in about a second. The
+value that turns thinking off differs by model and is handled for you
+(`hyperbolic_policy.EFFORT_OFF_BY_MODEL`). The levels in between are honoured
+unevenly, so they are sent as given and the deadline controller never steps between
+them. Rates are in `pricing.MODELS`; a model with no rate on file is refused rather
+than priced at $0. First results:
+[`benchmarks/2026-12-08-hyperbolic-thinking-off.md`](benchmarks/2026-12-08-hyperbolic-thinking-off.md).
+
 ### Local cost
 
 Ollama cloud tags (`pi/<tag>:cloud`, `pi/<tag>-cloud`) proxy through the local
