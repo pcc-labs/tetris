@@ -113,7 +113,9 @@ function applyEvent(e, slot = 0, live = false) {
         // Only a race owns the RACE grid. A lone live session — tetris-play,
         // or a bare --live agent — belongs to the LIVE tab and must not evict
         // the race the grid is showing.
-        s.isRace = d.lane != null;
+        // A producer only stamps a slot above 0 when it is racing, so that
+        // counts too: a lane must not vanish because its event lacks the field.
+        s.isRace = d.lane != null || slot > 0;
         if (live && s.isRace && state.mode === "race") stopRaceReplay();
         s.hud = blankHud();
         s.armMax = d.max_pieces || 0;
@@ -139,13 +141,16 @@ function applyEvent(e, slot = 0, live = false) {
       }
       if (d.phase === "end" && d.fitness) {
         setStatus(slot, `DONE — score ${d.fitness.score ?? 0}`, "ok");
+        // A run that just ended is a new recording: list it without a reload.
+        // Delayed, because the results file is written after the last lane ends.
+        if (live && state.mode === "race") setTimeout(loadCompareList, 4000);
       }
       // A browser-play session hands the keyboard to the viewer.
       if (solo && d.phase === "start" && d.surface === "browser") setPlayMode(true);
       if (solo && d.phase === "end") setPlayMode(false);
       break;
   }
-  if (state.mode === "race") { if (s.isRace) renderTile(slot); }
+  if (state.mode === "race") { if (s.isRace && (!replay.picked || slot >= COMPARE_SLOT)) renderTile(slot); }
   else if (slot === 0) renderHud();
 }
 
@@ -177,7 +182,9 @@ function setStatus(slot, text, cls) {
   const s = slotState(slot);
   s.status = text;
   s.statusCls = cls || "";
-  if (state.mode === "race") renderTile(slot);
+  // While picked runs own the grid, a race still streaming must not grow
+  // tiles back into it.
+  if (state.mode === "race") { if (!replay.picked || slot >= COMPARE_SLOT) renderTile(slot); }
   else if (slot === 0) setArmStatus(text, cls);
 }
 
@@ -201,7 +208,9 @@ function drawDataUrl(url, slot = 0) {
   slotState(slot).lastFrame = url;
   if (state.mode === "race") {
     // Race lanes only, and never over a running replay.
-    if (slotState(slot).isRace && !replay.playing) paintTile(slot, url);
+    // ...nor over picked runs: a race still streaming keeps its latest frame
+    // for when the grid is handed back (CLEAR), but must not draw into it.
+    if (slotState(slot).isRace && !replay.playing && !replay.picked) paintTile(slot, url);
     return;
   }
   if (slot !== 0) return;  // a race streaming past the single-screen tab
@@ -292,11 +301,28 @@ function renderTile(slot) {
 const replay = {
   frames: new Map(), events: new Map(),
   index: 0, max: 0, playing: false, speed: 1, timer: null,
+  // COMPARE: runs picked off the shelf rather than lanes of one race. They
+  // take slots from COMPARE_SLOT up, so a live race's lanes are never reused.
+  picked: null,        // [{ run_id, label, sub }] or null
+  sync: "frame",       // what one timeline step means: "frame" | "piece" | "clock"
+  keys: new Map(),     // slot -> one number per frame, in the current sync's unit
 };
+const COMPARE_SLOT = 100;
+const SYNCS = ["piece", "clock", "frame"];
 
 // Lanes to replay: the ones this tab watched, or — after a reload, or in a tab
 // that never saw the race — the last recorded race on disk.
 async function raceLanes() {
+  if (replay.picked) {
+    return replay.picked.map((run, i) => {
+      const s = slotState(COMPARE_SLOT + i);
+      s.isRace = true;
+      s.model = run.label;
+      s.arm = run.label;
+      s.sub = run.sub;
+      return [COMPARE_SLOT + i, run.run_id];
+    });
+  }
   const live = [...state.slots.entries()].filter(([, s]) => s.runId);
   if (live.length) return live.map(([slot, s]) => [slot, s.runId]);
 
@@ -331,23 +357,79 @@ async function loadRaceReplay({ quiet = false } = {}) {
     renderTile(slot);  // a replay-only tab has no tile for this lane yet
   }));
 
-  replay.max = Math.max(0, ...[...replay.frames.values()].map((f) => f.length));
-  if (!replay.max) {
+  if (!replay.frames.size) {
     // The run exists but holds no frames: it was recorded for grading only.
     raceNote("this race kept no frames — re-run it with --record");
     return;
   }
-  $("race-scrub").max = replay.max - 1;
-  raceNote(`${replay.frames.size} lanes · ${replay.max} frames`);
-  showRaceFrame(0);
+  replay.index = 0;
+  setRaceSync(replay.sync);
   setRacePlaying(true);
+}
+
+// One key per frame, in the unit the timeline steps through. A lane shows the
+// last frame whose key has been reached, so a lane that is behind — slower to
+// place the same piece, or already topped out — simply holds where it is.
+//   frame: the recording's own order (what a race replay always did).
+//   piece: the piece number. Step k is "every lane after its k-th piece", which
+//          is the like-for-like view when the runs share a seed.
+//   clock: seconds since that run's first event, so a slow arm visibly trails.
+function frameKeys(frames, events, sync) {
+  if (sync === "frame") return frames.map((_, j) => j);
+  const turns = frames.map(turnOfFrame);
+  if (sync === "piece") return turns.map((t) => Math.max(0, t - 1));
+  // Frames carry no timestamp, but each one is written right after an event of
+  // its turn: the first after the spawn, the last after the lock.
+  const at = (e) => Date.parse(e.occurred_at) / 1000;
+  const start = events.length ? at(events[0]) : 0;
+  const spawn = new Map(), lock = new Map();
+  for (const e of events) {
+    if (e.event_type === "piece_spawn") spawn.set(e.turn, at(e) - start);
+    else if (e.event_type === "piece_locked") lock.set(e.turn, at(e) - start);
+  }
+  let last = 0;
+  return turns.map((t, j) => {
+    const closes = turns[j + 1] !== t;   // the last frame of its turn
+    const secs = (closes ? lock.get(t) : spawn.get(t)) ?? spawn.get(t) ?? last;
+    last = Math.max(last, Number.isFinite(secs) ? secs : last);
+    return last;
+  });
+}
+
+function setRaceSync(sync) {
+  replay.sync = sync;
+  replay.keys.clear();
+  let max = 0;
+  for (const [slot, frames] of replay.frames) {
+    const keys = frameKeys(frames, replay.events.get(slot) || [], sync);
+    replay.keys.set(slot, keys);
+    max = Math.max(max, Math.ceil(keys[keys.length - 1] ?? 0) + 1);
+  }
+  replay.max = max;
+  $("race-sync").textContent = `SYNC: ${sync.toUpperCase()}`;
+  $("race-scrub").max = Math.max(0, max - 1);
+  const unit = { frame: "frames", piece: "pieces", clock: "seconds" }[sync];
+  raceNote(`${replay.frames.size} ${replay.picked ? "runs" : "lanes"} · ${max} ${unit}`);
+  if (max) showRaceFrame(Math.min(replay.index, max - 1));
+}
+
+function racePosition() {
+  const i = replay.index;
+  if (replay.sync === "clock") {
+    const mmss = (n) => `${Math.floor(n / 60)}:${String(n % 60).padStart(2, "0")}`;
+    return `${mmss(i)} / ${mmss(replay.max - 1)}`;
+  }
+  return `${replay.sync === "piece" ? "piece " : ""}${i + 1}/${replay.max}`;
 }
 
 function showRaceFrame(i) {
   replay.index = Math.max(0, Math.min(i, replay.max - 1));
   for (const [slot, frames] of replay.frames) {
     // Clamp, don't blank: a finished lane keeps its final board on screen.
-    const frame = frames[Math.min(replay.index, frames.length - 1)];
+    const keys = replay.keys.get(slot) || [];
+    let j = 0;
+    while (j + 1 < frames.length && keys[j + 1] <= replay.index) j++;
+    const frame = frames[j];
     paintTile(slot, frame);
     // Rebuild this lane's readouts from its own events, the way the
     // single-screen REPLAY does — the frame name carries the turn it belongs
@@ -360,9 +442,18 @@ function showRaceFrame(i) {
     for (const e of events) {
       if ((e.turn ?? 0) <= turn) applyEvent(e, slot);
     }
+    if (replay.picked) {
+      // A picked run's own session event knows nothing of this grid: it says
+      // "not a race lane" and rewrites the caption. Put the lane's back.
+      const run = replay.picked[slot - COMPARE_SLOT];
+      s.isRace = true;
+      s.model = run.label;
+      s.sub = run.sub;
+      renderTile(slot);
+    }
   }
   $("race-scrub").value = replay.index;
-  $("race-pos").textContent = `${replay.index + 1}/${replay.max}`;
+  $("race-pos").textContent = racePosition();
 }
 
 function setRacePlaying(playing) {
@@ -373,7 +464,8 @@ function setRacePlaying(playing) {
   replay.timer = setInterval(() => {
     if (replay.index >= replay.max - 1) { setRacePlaying(false); return; }
     showRaceFrame(replay.index + 1);
-  }, 200 / replay.speed);
+    // A piece is a bigger step than a frame; give the eye time to compare boards.
+  }, (replay.sync === "piece" ? 500 : 200) / replay.speed);
 }
 
 function raceNote(text) { $("race-deck-note").textContent = text; }
@@ -381,15 +473,23 @@ function raceNote(text) { $("race-deck-note").textContent = text; }
 // A live race outranks a replay: the tiles go back to the wire, and whatever
 // was loaded is dropped so REPLAY reloads the race now being run.
 function stopRaceReplay() {
-  if (!replay.max && !replay.playing) return;
+  if (!replay.max && !replay.playing && !replay.picked) return;
   setRacePlaying(false);
   replay.frames.clear();
   replay.events.clear();
+  replay.keys.clear();
   replay.max = 0;
   replay.index = 0;
   $("race-scrub").max = 0;
   $("race-pos").textContent = "0/0";
   raceNote("live");
+  if (replay.picked) {
+    // The grid was showing picked runs; hand it back to the race now starting.
+    replay.picked = null;
+    replay.sync = "frame";
+    $("race-sync").textContent = "SYNC: FRAME";
+    buildRaceGrid();
+  }
 }
 
 function cycleRaceSpeed() {
@@ -405,7 +505,9 @@ function buildRaceGrid() {
   // moment the HUD first renders, and an empty grid should say so rather than
   // show a phantom tile.
   const slots = [...state.slots.entries()]
-    .filter(([, s]) => s.isRace)
+    .filter(([slot, s]) => (replay.picked
+      ? slot >= COMPARE_SLOT && slot < COMPARE_SLOT + replay.picked.length
+      : s.isRace && slot < COMPARE_SLOT))
     .map(([slot]) => slot)
     .sort((a, b) => a - b);
   for (const slot of slots) {
@@ -418,6 +520,212 @@ function buildRaceGrid() {
   // A refresh must not leave the tab staring at an empty panel: with nothing
   // streaming, fall straight back to the last recorded race and play it.
   if (!slots.length) loadRaceReplay({ quiet: true });
+  loadCompareList();
+}
+
+/* ── COMPARE: pick any recorded runs and replay them as lanes ── */
+// A benchmark is one arm at a time, so its runs never shared a screen. Runs on
+// the same seed drew the same pieces, though, which is all a side-by-side
+// needs: the picker lists every run that kept frames, and the seed chips narrow
+// it to games that are actually comparable.
+const compare = { runs: [], seed: null, filter: "", picked: [] };
+const COMPARE_MAX = 6;
+
+// Every recorded race, newest first and dated, so an older one is one click
+// away and so is getting back to the latest.
+async function loadRaceList() {
+  const races = (await (await fetch("/api/benchmarks")).json()).filter((r) => r.race && r.lane_runs?.length);
+  compare.races = races;
+  const pick = $("race-pick");
+  const keep = pick.value;
+  pick.replaceChildren(new Option("RECORDED RACES…", ""));
+  races.forEach((race, i) => {
+    const when = (race.recorded_at || race.id).slice(0, 16).replace("T", " ");
+    const who = race.lane_runs.map((l) => l.arm.split("/").slice(0, 2).join("/")).join(", ");
+    pick.add(new Option(`${when}${i === 0 ? " (latest)" : ""} · ${race.lane_runs.length} lanes · ${who}`, race.id));
+  });
+  // Single runs are races too, once they share a seed: one entry per seed
+  // lines up the best recorded run of each arm, so a model benchmarked alone
+  // can be watched against the rest without paying to run anything again.
+  const group = document.createElement("optgroup");
+  group.label = "COMBINED FROM SINGLE RUNS";
+  for (const seed of [...new Set(compare.runs.map((r) => r.seed).filter((v) => v != null))].sort((a, b) => a - b)) {
+    const best = bestPerArm(seed);
+    if (best.length < 2) continue;
+    const who = best.slice(0, COMPARE_MAX).map((r) => (r.label || "").split("/").slice(0, 2).join("/")).join(", ");
+    group.appendChild(new Option(`seed ${seed} · top ${Math.min(best.length, COMPARE_MAX)} of ${best.length} arms · ${who}`, `seed:${seed}`));
+  }
+  if (group.children.length) pick.add(group);
+  if ([...pick.options].some((o) => o.value === keep)) pick.value = keep;
+}
+
+// The best-scoring recorded run of each arm on one seed, best arm first.
+function bestPerArm(seed) {
+  const best = new Map();
+  for (const run of compare.runs) {
+    if (run.seed !== seed || run.excluded) continue;
+    const key = run.label || run.run_id;
+    const score = run.fitness?.score ?? 0;
+    if (!best.has(key) || score > (best.get(key).fitness?.score ?? 0)) best.set(key, run);
+  }
+  return [...best.values()].sort((a, b) => (b.fitness?.score ?? 0) - (a.fitness?.score ?? 0));
+}
+
+function pickRace(id) {
+  if (id.startsWith("seed:")) {
+    const seed = Number(id.slice(5));
+    compare.picked = bestPerArm(seed).slice(0, COMPARE_MAX).map((r) => r.run_id);
+    compare.seed = seed;
+    compare.filter = "";
+    $("compare-filter").value = "";
+    renderCompare();
+    startCompare();
+    return;
+  }
+  const race = (compare.races || []).find((r) => r.id === id);
+  if (!race) return;
+  const kept = race.lane_runs.filter((l) => compare.runs.some((r) => r.run_id === l.run_id));
+  compare.picked = kept.map((l) => l.run_id).slice(0, COMPARE_MAX);
+  compare.seed = null;
+  compare.filter = "";
+  $("compare-filter").value = "";
+  renderCompare();
+  if (compare.picked.length) startCompare();
+  else $("compare-note").textContent = "that race kept no frames — it was run without --record";
+}
+
+async function loadCompareList() {
+  const runs = await (await fetch("/api/runs")).json();
+  compare.runs = runs.filter((r) => r.frame_count > 0);
+  loadRaceList();
+  const known = new Set(compare.runs.map((r) => r.run_id));
+  compare.picked = compare.picked.filter((id) => known.has(id));
+  renderCompare();
+}
+
+function renderCompare() {
+  const seeds = [...new Set(compare.runs.map((r) => r.seed).filter((s) => s != null))].sort((a, b) => a - b);
+  const chips = $("compare-seeds");
+  chips.replaceChildren();
+  for (const seed of [null, ...seeds]) {
+    const chip = document.createElement("button");
+    chip.className = `seed-chip${compare.seed === seed ? " on" : ""}`;
+    chip.textContent = seed == null ? "ALL SEEDS" : `SEED ${seed}`;
+    chip.onclick = () => { compare.seed = seed; renderCompare(); };
+    chips.appendChild(chip);
+  }
+
+  const list = $("compare-list");
+  list.replaceChildren();
+  if (!compare.runs.length) {
+    const li = document.createElement("li");
+    li.className = "empty";
+    li.innerHTML = "no run has kept its frames yet — add <code>--record</code> to a <code>tetris-bench</code> run";
+    list.appendChild(li);
+  } else {
+    const head = document.createElement("li");
+    head.className = "head";
+    head.innerHTML = "<span></span><span>ARM</span><span class=\"num\">SEED</span><span class=\"num\">PIECES</span><span class=\"num\">SCORE</span><span class=\"num\" title=\"median seconds per decision\">S/DEC</span><span class=\"num\" title=\"slowest decision, seconds\">WORST</span><span class=\"num\" title=\"pieces that landed before the answer\">LATE</span><span class=\"num\">COST $</span><span class=\"num\">RECORDED</span>";
+    list.appendChild(head);
+  }
+  const needle = compare.filter.trim().toLowerCase();
+  for (const run of compare.runs) {
+    if (compare.seed != null && run.seed !== compare.seed) continue;
+    if (needle && !(run.label || run.run_id).toLowerCase().includes(needle)) continue;
+    const order = compare.picked.indexOf(run.run_id);
+    const li = document.createElement("li");
+    if (order >= 0) li.classList.add("picked");
+    const cell = (cls, text) => {
+      const span = document.createElement("span");
+      span.className = cls;
+      span.textContent = text;
+      return span;
+    };
+    const f = run.fitness || {};
+    const sp = run.speed || {};
+    li.append(
+      cell("box", order >= 0 ? String(order + 1) : "·"),
+      cell("arm", run.label || run.run_id),
+      cell("num", run.seed ?? "—"),
+      cell("num", `${f.pieces_placed ?? "—"}${f.topped_out ? " ✕" : ""}`),
+      cell("num", f.score ?? 0),
+      cell("num", sp.p50_s != null ? sp.p50_s.toFixed(1) : "—"),
+      cell("num", sp.max_s != null ? sp.max_s.toFixed(1) : "—"),
+      cell("num", sp.decisions ? sp.late : "—"),
+      cell("num", f.policy?.cost_usd ? f.policy.cost_usd.toFixed(3) : "—"),
+      cell("num", (run.recorded_at || "").slice(5, 16).replace("T", " ")),
+    );
+    if (run.excluded) li.classList.add("excluded");
+    li.title = `${run.run_id}${f.topped_out ? " — topped out" : ""}`
+      + (run.excluded ? ` — left out of the tables: ${run.excluded}` : "");
+    li.onclick = () => toggleCompare(run.run_id);
+    list.appendChild(li);
+  }
+  const n = compare.picked.length;
+  $("compare-go").disabled = n === 0;
+  $("compare-go").textContent = n ? `REPLAY SELECTED (${n})` : "REPLAY SELECTED";
+  const picked = compare.picked.map((id) => compare.runs.find((r) => r.run_id === id));
+  const mixed = new Set(picked.map((r) => r?.seed)).size > 1;
+  $("compare-note").textContent = mixed
+    ? "these runs are on different seeds — they did not draw the same pieces"
+    : `pick up to ${COMPARE_MAX} recorded runs and replay them side by side`;
+}
+
+function toggleCompare(runId) {
+  const at = compare.picked.indexOf(runId);
+  if (at >= 0) compare.picked.splice(at, 1);
+  else if (compare.picked.length < COMPARE_MAX) compare.picked.push(runId);
+  renderCompare();
+}
+
+function runCaption(run) {
+  const f = run.fitness || {};
+  const sp = run.speed || {};
+  return [
+    run.seed != null && `seed ${run.seed}`,
+    run.mode,
+    f.pieces_placed != null && `${f.pieces_placed} pieces`,
+    `final ${f.score ?? 0}`,
+    f.topped_out && "topped out",
+    // How it felt to play against the clock, and what the game cost.
+    sp.p50_s != null && `${sp.p50_s.toFixed(1)}s/decision (worst ${sp.max_s.toFixed(1)}s)`,
+    sp.decisions && `${sp.late} late`,
+    f.policy?.cost_usd && `$${f.policy.cost_usd.toFixed(3)}`,
+  ].filter(Boolean).join(" · ");
+}
+
+async function startCompare() {
+  if (!compare.picked.length) return;
+  setRacePlaying(false);
+  replay.picked = compare.picked.map((id) => {
+    const run = compare.runs.find((r) => r.run_id === id);
+    return { run_id: id, label: run.label || id, sub: runCaption(run) };
+  });
+  // Piece-for-piece is the fair default for runs that never shared a clock.
+  replay.sync = "piece";
+  replay.index = 0;
+  for (const slot of [...state.slots.keys()]) if (slot >= COMPARE_SLOT) state.slots.delete(slot);
+  $("race-grid").replaceChildren();
+  for (const s of state.slots.values()) delete s.tile;
+  await loadRaceReplay();
+  $("race-grid").scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function clearCompare() {
+  compare.picked = [];
+  $("race-pick").value = "";
+  renderCompare();
+  if (!replay.picked) return;
+  setRacePlaying(false);
+  replay.picked = null;
+  replay.frames.clear();
+  replay.events.clear();
+  replay.keys.clear();
+  replay.max = 0;
+  replay.index = 0;
+  replay.sync = "frame";
+  $("race-sync").textContent = "SYNC: FRAME";
+  buildRaceGrid();
 }
 
 /* ── LIVE mode ── */
@@ -607,6 +915,56 @@ async function loadBench() {
     }
   });
   body.replaceChildren(table);
+  loadRollup();
+}
+
+/* ── BENCH: every recorded game of a day, rolled up by arm ── */
+// A results file is one invocation. A campaign run an arm or a group at a
+// time has several, and no table of its own — but every game is in runs/, so
+// the server rebuilds one, with the speed columns the per-file summary lacks.
+const ROLLUP_COLS = [
+  ["arm", "ARM"], ["games", "GAMES"], ["race_score", "RACE"], ["score", "SCORE"], ["best_score", "BEST"],
+  ["pieces", "PIECES"], ["topped_out", "TOPPED"], ["p50_s", "S/DEC"], ["p90_s", "P90"], ["max_s", "WORST"],
+  ["late", "LATE"], ["api_errors", "API ERR"], ["tok_s", "TOK/S"], ["cost_usd", "COST $"],
+];
+const rollup = { day: null, seeds: "", match: "" };
+
+async function loadRollup() {
+  const query = new URLSearchParams();
+  if (rollup.day) query.set("day", rollup.day);
+  if (rollup.seeds) query.set("seeds", rollup.seeds);
+  const board = await (await fetch(`/api/leaderboard?${query}`)).json();
+  rollup.day = board.day;
+  const days = $("rollup-day");
+  days.replaceChildren(...board.days.map((d) => new Option(`${d.slice(0, 4)}-${d.slice(4, 6)}-${d.slice(6)}`, d)));
+  days.value = board.day || "";
+  const needle = rollup.match.trim().toLowerCase();
+  const rows = board.rows.filter((r) => !needle || r.arm.toLowerCase().includes(needle));
+  const table = document.createElement("table");
+  table.className = "bench-table";
+  const head = table.insertRow();
+  for (const [, label] of ROLLUP_COLS) {
+    const th = document.createElement("th");
+    th.textContent = label;
+    head.appendChild(th);
+  }
+  const best = rows.find((r) => r.decisions);   // the best arm that is a model, not a solver
+  for (const row of rows) {
+    const tr = table.insertRow();
+    if (!row.decisions) tr.className = "control";
+    else if (row === best) tr.className = "winner";
+    tr.title = `seeds ${row.seeds.join(", ") || "?"} · ${row.decisions} timed decisions`;
+    for (const [key] of ROLLUP_COLS) {
+      const value = row[key];
+      const td = tr.insertCell();
+      td.textContent = value == null ? "—"
+        : key === "cost_usd" ? (value ? value.toFixed(2) : "0")
+        : ["p50_s", "p90_s", "max_s"].includes(key) ? value.toFixed(1)
+        : value;
+    }
+  }
+  $("rollup-body").replaceChildren(rows.length ? table : "no recorded runs match");
+  $("rollup-stamp").textContent = `${rows.length} arms · ${rows.reduce((n, r) => n + r.games, 0)} games`;
 }
 
 /* ── LABEL mode ──
@@ -965,6 +1323,20 @@ $("t-scrub").oninput = (e) => { setPlaying(false); showFrame(parseInt(e.target.v
 $("race-replay").onclick = loadRaceReplay;
 $("race-play").onclick = () => replay.max && setRacePlaying(!replay.playing);
 $("race-speed").onclick = cycleRaceSpeed;
+$("race-sync").onclick = () => {
+  if (!replay.frames.size) return;
+  const wasPlaying = replay.playing;
+  replay.index = 0;
+  setRaceSync(SYNCS[(SYNCS.indexOf(replay.sync) + 1) % SYNCS.length]);
+  setRacePlaying(wasPlaying);
+};
+$("rollup-day").onchange = (e) => { rollup.day = e.target.value; loadRollup(); };
+$("rollup-seeds").onchange = (e) => { rollup.seeds = e.target.value; loadRollup(); };
+$("rollup-match").oninput = (e) => { rollup.match = e.target.value; loadRollup(); };
+$("compare-go").onclick = startCompare;
+$("race-pick").onchange = (e) => pickRace(e.target.value);
+$("compare-clear").onclick = clearCompare;
+$("compare-filter").oninput = (e) => { compare.filter = e.target.value; renderCompare(); };
 $("race-scrub").oninput = (e) => { setRacePlaying(false); showRaceFrame(parseInt(e.target.value, 10)); };
 
 renderHud();

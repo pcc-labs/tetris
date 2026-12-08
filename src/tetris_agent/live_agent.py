@@ -81,6 +81,10 @@ class LiveTetrisAgent(TetrisAgent):
                 "policy": self.policy.name,
                 "mode": "live",
                 "level": level,
+                # Arm identity, seed, lane and run id for the viewer — the same
+                # fields the paused agent sends, without which a live lane is
+                # invisible to the RACE grid.
+                **self.session_meta,
             },
         )
         tracker = FitnessTracker()

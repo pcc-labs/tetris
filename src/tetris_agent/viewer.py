@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from tetris_agent import jev, labels, traces
+from tetris_agent import jev, labels, run_stats, traces
 
 logger = logging.getLogger(__name__)
 
@@ -65,6 +65,27 @@ class LiveHub:
             self.subscribers.discard(ws)
 
 
+def _session_identity(run_dir: Path) -> dict:
+    """Seed and mode from the run's opening session event, when it has them.
+
+    The compare picker groups runs by seed — two runs are only the same game
+    when they drew the same pieces — and the seed is recorded nowhere else. The
+    session start is the first line, so listing a shelf of runs reads one line each.
+    """
+    try:
+        with open(run_dir / "events.jsonl") as f:
+            first = json.loads(f.readline() or "{}")
+    except (OSError, json.JSONDecodeError):
+        return {}
+    data = first.get("data") or {}
+    if first.get("event_type") != "session":
+        return {}
+    # The recorded event names the seed by what it is to the emulator: the DIV
+    # timer value the game was started on.
+    identity = {"seed": data.get("seed", data.get("timer_div")), "mode": data.get("mode")}
+    return {k: v for k, v in identity.items() if v is not None}
+
+
 def _run_summary(run_dir: Path) -> dict | None:
     summary_path = run_dir / "summary.json"
     if not summary_path.exists():
@@ -81,6 +102,10 @@ def _run_summary(run_dir: Path) -> dict | None:
             "recorded_at": meta.get("recorded_at", ""),
             "fitness": summary.get("fitness", {}),
             "params": summary.get("params", {}),
+            **_session_identity(run_dir),
+            # Seconds per decision and late pieces, without the raw list.
+            "speed": {k: v for k, v in run_stats.run_speed(run_dir).items() if k != "latencies_s"},
+            "excluded": run_stats.excluded_reason(run_dir),
         }
     except json.JSONDecodeError:
         logger.warning("unreadable summary in %s", run_dir)
@@ -216,6 +241,20 @@ def create_app(runs_dir: str | Path = "runs", judge=jev.ask) -> FastAPI:
             "usage": result.get("usage"),
             "model": result.get("model"),
         }
+
+    @app.get("/api/leaderboard")
+    async def leaderboard(day: str | None = None, seeds: str | None = None):
+        """Recorded runs rolled up by arm, for one day of runs (the newest by default).
+
+        This is the table a campaign split across several `tetris-bench`
+        invocations never got: each wrote its own results file, but every game
+        is in `runs/`.
+        """
+        days = run_stats.recorded_days(runs_dir)
+        chosen = day if day in days else (days[0] if days else None)
+        wanted = [int(s) for s in seeds.split(",") if s.strip().lstrip("-").isdigit()] if seeds else None
+        rows = run_stats.leaderboard(runs_dir, day=chosen, seeds=wanted) if chosen else []
+        return {"day": chosen, "days": days, "rows": rows}
 
     @app.get("/api/benchmarks")
     async def list_benchmarks():

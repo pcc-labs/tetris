@@ -114,6 +114,33 @@ REPLAY finds all four even in a tab that never watched the race — or was simpl
 reloaded since. A lane that topped out early holds on its final board while the
 others play on, which is what it looked like live.
 
+#### Comparing runs that never raced
+
+A benchmark plays one arm at a time, so its games never shared a screen. Runs on the
+same seed drew the same pieces, though, and any that kept their frames (`--record`)
+can be replayed side by side without playing them again. In the RACE tab:
+
+- **RECORDED RACES** lists every recorded race, newest first and dated, and under
+  "COMBINED FROM SINGLE RUNS" one entry per seed that lines up the best recorded run
+  of each arm on that seed.
+- **COMPARE RUNS** is the manual version: filter by seed or arm, pick up to six runs,
+  REPLAY SELECTED. Each row shows the run's seconds per decision, worst decision, late
+  pieces and cost.
+- **SYNC** sets what one step of the timeline means: PIECE (every lane after its k-th
+  piece), CLOCK (seconds since each game began, so a slow arm visibly trails) or FRAME
+  (the recording's own order).
+
+The BENCH tab's "ALL RECORDED GAMES, BY ARM" rolls every recorded game of a day up by
+arm, with the latency columns a per-invocation results file lacks. The same table
+prints as Markdown for `benchmarks/`:
+
+```bash
+uv run tetris-leaderboard --day 20261208 --seeds 1 2 3 --serial-only --match off
+```
+
+A run played under a misconfiguration can be kept out of those tables without
+deleting it: put a file named `EXCLUDED` holding the reason in its run directory.
+
 **A race measures play, not speed.** Lanes share cores and one Ollama, so
 `latency_ms`, `late`, `timeouts` and `tok_s` describe the contended clock;
 `score`, `lines`, `pieces` and `avg_holes` are the comparable columns. The
