@@ -51,13 +51,11 @@ deliberates inline without it.
 
 ## Result: latency
 
-Latency was the reason for this run. The last attempt to move inference off the local
-box, an H100 sandbox on Daytona in September, answered in 12 to 23 seconds a move with
-thinking off in the games recorded on 2026-09-18, so live games ended after about six
-pieces (setup: [README](../README.md#off-the-framework-a-daytona-gpu-host)). That was a different
-model behind a different server (`gemma4` through Ollama and `pi`), so it is context and
-not a like-for-like comparison. The like-for-like comparison is the same weights on a
-hosted endpoint the day before:
+Latency was the reason for this run. Live play needs an answer before the piece lands,
+and an earlier attempt to move inference onto remote hardware took 12 to 23 seconds a
+move with thinking off, so games ended after about six pieces. That was a different
+model behind a different server, so it is context and not a like-for-like comparison.
+The like-for-like comparison is the same weights on a hosted endpoint the day before:
 
 | | self-hosted, spot | hosted (2026-12-08) |
 |---|---|---|
