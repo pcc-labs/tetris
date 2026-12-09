@@ -123,6 +123,17 @@ def is_hyperbolic(model_id: str) -> bool:
     return model_id.startswith(HYPERBOLIC_PREFIX)
 
 
+# `selfhost/<model id>` arms call an OpenAI-compatible server the user runs
+# (selfhost_policy) — vLLM on a rented GPU node, say. The node bills by the
+# hour whatever the token count, so the per-token cost is zero and the rental
+# is reported next to the run, not inside it.
+SELFHOST_PREFIX = "selfhost/"
+
+
+def is_selfhost(model_id: str) -> bool:
+    return model_id.startswith(SELFHOST_PREFIX)
+
+
 def is_ollama_cloud(model_id: str) -> bool:
     """`pi/<name>:cloud` or `pi/<name>:<size>-cloud` — served by Ollama's cloud, not this box."""
     tag = model_id.removeprefix(PI_PREFIX)
@@ -154,6 +165,8 @@ def spec(model_id: str) -> ModelSpec:
             f"no rate on file for {model_id!r} — copy its per-million-token input and output "
             "prices from https://hyperbolic.ai/docs/inference/overview into pricing.MODELS"
         )
+    if is_selfhost(model_id):
+        return ModelSpec(model_id, 0.0, 0.0, True, 0)
     if model_id.startswith(TUNED_PREFIX):
         # A distilled E4B student (empirical-evidence's tetris_package_job) is
         # gemma4 under a corpus-id tag, one tag per corpus. It takes --thinking

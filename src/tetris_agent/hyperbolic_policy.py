@@ -80,6 +80,8 @@ def list_models(timeout_s: float = 10.0) -> list[dict]:
 
 
 class HyperbolicPolicy(LLMPlacementPolicy):
+    prefix = HYPERBOLIC_PREFIX
+
     def __init__(
         self,
         model: str,
@@ -103,9 +105,10 @@ class HyperbolicPolicy(LLMPlacementPolicy):
             genome=genome,
             fixed_effort=fixed_effort,
         )
-        self.remote_model = model.removeprefix(HYPERBOLIC_PREFIX)
+        self.remote_model = model.removeprefix(self.prefix)
         self.post = post or _post
         self.timeout_s = timeout_s
+        self.base_url = BASE_URL
 
     def _body(self, messages: list[dict]) -> dict:
         tail = dict(messages[-1], content=messages[-1]["content"] + PI_PROMPT_SUFFIX)
@@ -114,12 +117,13 @@ class HyperbolicPolicy(LLMPlacementPolicy):
             "messages": [{"role": "system", "content": self.system_prompt}, *messages[:-1], tail],
             "max_tokens": self.max_tokens,
         }
-        effort = self._choose_effort()
+        body.update(self._effort_fields(self._choose_effort()))
+        return body
+
+    def _effort_fields(self, effort: str | None) -> dict:
         if effort == "off":
             effort = EFFORT_OFF_BY_MODEL.get(self.remote_model, EFFORT_OFF)
-        if effort:
-            body["reasoning_effort"] = effort
-        return body
+        return {"reasoning_effort": effort} if effort else {}
 
     def _effort_ladder(self) -> list[str] | None:
         # One rung: the configured level is the level, "off" included.
@@ -132,11 +136,11 @@ class HyperbolicPolicy(LLMPlacementPolicy):
             timeout = min(timeout, max(15.0, 2 * self.deadline_s))
         started = self._clock()
         try:
-            response = self.post(f"{BASE_URL}/chat/completions", self._body(messages), timeout)
+            response = self.post(f"{self.base_url}/chat/completions", self._body(messages), timeout)
             message = response["choices"][0]["message"]
         except (urllib.error.URLError, TimeoutError, OSError, ValueError, KeyError, IndexError, TypeError) as exc:
             detail = exc.read().decode(errors="replace")[:300] if isinstance(exc, urllib.error.HTTPError) else ""
-            logger.warning("hyperbolic decision call failed for %s: %s %s", self.remote_model, exc, detail)
+            logger.warning("%sdecision call failed for %s: %s %s", self.prefix, self.remote_model, exc, detail)
             self.usage["api_errors"] += 1
             self.usage["latency_ms_total"] += (self._clock() - started) * 1000
             return None

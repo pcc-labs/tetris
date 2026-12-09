@@ -14,7 +14,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from tetris_agent.fitness import race_score
-from tetris_agent.pricing import DEFAULT_KWH_PRICE, energy_usd, is_hyperbolic, is_jev, is_pi, spec
+from tetris_agent.pricing import DEFAULT_KWH_PRICE, energy_usd, is_hyperbolic, is_jev, is_pi, is_selfhost, spec
 from tetris_agent.recorder import RunRecorder
 
 logger = logging.getLogger(__name__)
@@ -188,10 +188,11 @@ def build_policy(arm: Arm, genome_params: dict | None = None, exemplar_block: st
             genome=genome,
             fixed_effort=arm.fixed_effort,
         )
-    elif is_hyperbolic(arm.model):
+    elif is_hyperbolic(arm.model) or is_selfhost(arm.model):
         from tetris_agent.hyperbolic_policy import HyperbolicPolicy
+        from tetris_agent.selfhost_policy import SelfHostPolicy
 
-        policy = HyperbolicPolicy(
+        policy = (SelfHostPolicy if is_selfhost(arm.model) else HyperbolicPolicy)(
             model=arm.model,
             harness=arm.harness,
             effort=arm.effort,
@@ -779,6 +780,14 @@ def main(argv=None) -> int:
                 f"hyperbolic arms cannot run: {hyperbolic_policy.API_KEY_VAR} is not set "
                 f"(keys: {hyperbolic_policy.API_KEY_CONSOLE_URL})"
             )
+            return 1
+
+    if not args.estimate and any(is_selfhost(m) for m in args.models):
+        from tetris_agent import selfhost_policy
+
+        problem = selfhost_policy.preflight([m for m in args.models if is_selfhost(m)])
+        if problem:
+            print(f"selfhost arms cannot run: {problem}")
             return 1
 
     exemplar_block = ""
