@@ -234,6 +234,29 @@ them. Rates are in `pricing.MODELS`; a model with no rate on file is refused rat
 than priced at $0. First results:
 [`benchmarks/2026-12-08-hyperbolic-thinking-off.md`](benchmarks/2026-12-08-hyperbolic-thinking-off.md).
 
+### Self-hosted arms
+
+`selfhost/<model id>` arms call an OpenAI-compatible server you run yourself
+(`selfhost_policy.py`): vLLM on a rented GPU node, for instance. The id after the
+prefix is the name the server lists under `/v1/models`.
+
+```bash
+# the server's base URL including /v1; an SSH tunnel to the node works
+export TETRIS_SELFHOST_URL=http://127.0.0.1:18000/v1
+uv run tetris-bench --models selfhost/deepseek-v4-flash-0731 \
+    --harnesses features --efforts off --fixed-effort --seeds 0x01 0x02 0x03 --record
+```
+
+`TETRIS_SELFHOST_KEY` adds a bearer token if the server wants one. How thinking is
+switched off depends on the server and the chat template, so it is configuration:
+`TETRIS_SELFHOST_OFF` is JSON merged into the request when the effort is `off`, and
+defaults to vLLM's `{"chat_template_kwargs": {"enable_thinking": false}}`. Probe it
+before a game. The arm refuses to start if the server does not answer or does not
+list the model. `cost_usd` is 0 for these arms because nothing is billed per token;
+the node-hours are the cost, and you own the model version and the data. First run,
+on a spot instance, with the timeline and the case for a storage volume:
+[`benchmarks/2026-12-09-selfhost-spot-deepseek.md`](benchmarks/2026-12-09-selfhost-spot-deepseek.md).
+
 ### Local cost
 
 Ollama cloud tags (`pi/<tag>:cloud`, `pi/<tag>-cloud`) proxy through the local
