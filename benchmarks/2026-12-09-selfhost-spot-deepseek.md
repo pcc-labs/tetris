@@ -49,7 +49,15 @@ Thinking off is `chat_template_kwargs: {"enable_thinking": false}` on this serve
 (the arm's default). Probed before any game: 0.4 s a call with it, and the model
 deliberates inline without it.
 
-## Result
+## Result: latency
+
+Latency was the reason for this run. The last attempt to move inference off the local
+box, an H100 sandbox on Daytona in September, answered in 12 to 23 seconds a move with
+thinking off in the games recorded on 2026-09-18, so live games ended after about six
+pieces (setup: [README](../README.md#off-the-framework-a-daytona-gpu-host)). That was a different
+model behind a different server (`gemma4` through Ollama and `pi`), so it is context and
+not a like-for-like comparison. The like-for-like comparison is the same weights on a
+hosted endpoint the day before:
 
 | | self-hosted, spot | hosted (2026-12-08) |
 |---|---|---|
@@ -64,6 +72,11 @@ deliberates inline without it.
 | best game | 2,280 | 1,460 |
 | pieces (mean) | 76.3 | 74.7 |
 | topped out | 3 of 3 | 3 of 3 |
+
+Latency is seconds from sending a placement prompt to having the answer, measured on
+the laptop, so it includes the SSH tunnel and the public internet. At 0.6 s a decision
+the model answers well inside the time a piece takes to fall, which is what live play
+needs: 2 pieces of 229 arrived late.
 
 Per game (score, pieces placed):
 
